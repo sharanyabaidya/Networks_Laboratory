@@ -1,0 +1,6 @@
+alice secretpass1
+bob hunter2
+charlie x9Kp2mW
+sharanya secret2005
+manas hunter123
+sunima hello123
