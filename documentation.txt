@@ -1,0 +1,215 @@
+/*
+==============================
+Group Details:
+Member 1 Name: Sharanya Baidya
+Member 1 Roll number: 23CS30064
+Member 2 Name: Raktim Kundu
+Member 2 Roll number: 23CS30044
+================================
+*/
+
+# KTP (KGP Transport Protocol) Implementation Documentation
+
+---
+
+## 1. Data Structures
+
+### 1.1 Window Structure
+
+**window**  
+Used to manage both sender and receiver windows.
+
+**Fields:**
+- `slots[MAX_SEQ_NUM]`  
+  Maps sequence numbers to buffer indices (-1 means unused)
+- `size`  
+  Current window size
+- `start`  
+  Starting sequence number of the window
+
+---
+
+### 1.2 Socket Structures
+
+**NET_SOCKET**  
+Used for communication between user process and init process.
+
+**Fields:**
+- `sock_id` : UDP socket file descriptor
+- `ip_addr` : IP address for bind
+- `port` : port number for bind
+- `err_code` : error code on failure
+
+---
+
+**ktp_socket**  
+Stores per-socket identity in shared memory.
+
+**Fields:**
+- `free` : whether slot is available
+- `pid` : process ID of owner
+- `udp_sockid` : underlying UDP socket descriptor
+- `dest_ip` : destination IP
+- `dest_port` : destination port
+
+---
+
+### 1.3 Buffer Structures
+
+**send_buffer**
+
+**Fields:**
+- `buffer[BUFFER_SIZE][MAX_MSG_SIZE]` : outgoing messages
+- `free_slots` : number of free slots
+- `lengths[BUFFER_SIZE]` : message lengths
+- `timestamps[MAX_SEQ_NUM]` : last send time per sequence number
+
+---
+
+**recv_buffer**
+
+**Fields:**
+- `buffer[BUFFER_SIZE][MAX_MSG_SIZE]` : incoming messages
+- `active[BUFFER_SIZE]` : indicates valid data
+- `lengths[BUFFER_SIZE]` : message lengths
+- `base_idx` : next message to be read
+
+---
+
+### 1.4 Shared Memory Entry
+
+**SharedMemory**  
+One entry per KTP socket.
+
+**Fields:**
+- `sock_info` : socket identity
+- `send_info` : sender buffer
+- `recv_info` : receiver buffer
+- `swnd` : sender window
+- `rwnd` : receiver window
+- `buffer_full` : indicates receiver buffer was full
+
+---
+
+## 2. Functions in ksocket.c
+
+### Core API Functions
+
+- **k_socket()**  
+  Creates a KTP socket and allocates shared memory slot
+
+- **k_bind()**  
+  Binds UDP socket and stores destination address
+
+- **k_sendto()**  
+  Adds message to send buffer and assigns sequence number
+
+- **k_recvfrom()**  
+  Returns next in-order message from receive buffer
+
+- **k_close()**  
+  Frees socket entry
+
+---
+
+### Helper Functions
+
+- **retrieve_SHARED_MEMORY()**  
+  Attaches to shared memory and semaphores
+
+- **init_windows()**  
+  Initializes sender and receiver windows
+
+- **find_free_socket_slot()**  
+  Finds available socket slot
+
+- **find_process_socket()**  
+  Finds socket for current process
+
+- **find_free_buffer_slot()**  
+  Finds free send buffer slot
+
+- **check_destination_match()**  
+  Validates destination IP and port
+
+- **dropMessage()**  
+  Simulates packet loss
+
+---
+
+## 3. Functions in initksocket.c
+
+### Threads
+
+- **thread_R()**  
+  Handles incoming packets using select()  
+  - DATA packets : store, update rwnd, send ACK  
+  - ACK packets : update swnd  
+  - duplicate or out-of-window packets : send duplicate ACK  
+
+---
+
+- **thread_S()**  
+  Handles:
+  - timeout : retransmit unacknowledged packets  
+  - unsent messages : send new packets  
+
+---
+
+- **thread_GC()**  
+  Cleans up sockets of terminated processes
+
+---
+
+### Other Functions
+
+- **init_ipc()**  
+  Creates shared memory and semaphores
+
+- **cleanup_ipc()**  
+  Releases IPC resources
+
+- **send_ack_pkt()**  
+  Sends ACK with ack number and rwnd
+
+- **sigHandler()**  
+  Handles termination and cleanup
+
+---
+
+## 4. Protocol Design Features
+
+- Sliding window flow control
+- 8-bit sequence numbers (mod 256)
+- Fixed message size: 512 bytes
+- Cumulative ACKs
+- Timeout-based retransmission
+- Flow control using rwnd
+- Duplicate detection
+- Packet loss simulation using dropMessage()
+
+---
+
+## 5. Performance Results
+
+| Packet Loss (p) | Messages | Transmissions | Avg Transmissions per Message |
+|-----------------|----------|---------------|-------------------------------|
+| 0.05            | 400      | 485           | 1.21                          |
+| 0.10            | 400      | 566           | 1.42                          |
+| 0.15            | 400      | 620           | 1.55                          |
+| 0.20            | 400      | 655           | 1.64                          |
+| 0.25            | 400      | 758           | 1.90                          |
+| 0.30            | 400      | 839           | 2.10                          |
+| 0.35            | 400      | 887           | 2.22                          |
+| 0.40            | 400      | 1027          | 2.57                          |
+| 0.45            | 400      | 1089          | 2.72                          |
+| 0.50            | 400      | 1312          | 3.28                          |
+
+---
+
+## 6. Observations
+
+- Retransmissions increase as packet loss increases
+- Overhead is low for small values of p
+- Higher loss leads to more retransmissions
+- Protocol still works even at high loss (p = 0.5)
